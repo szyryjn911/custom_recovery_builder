@@ -153,6 +153,10 @@ jobs:
         restore-keys: |
           ccache-${{ github.event.inputs.MANIFEST_BRANCH }}-
       continue-on-error: true
+    - name: Apply legacy keystore1 fallback (experimental)
+      run: |
+        python3 "$GITHUB_WORKSPACE/patches/ks1_fallback_patch.py" "$GITHUB_WORKSPACE/OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/system/vold/Decrypt.cpp"
+
     - name: Building OrangeFox
       id: build
       shell: bash
