@@ -5,7 +5,7 @@ decrypt Android 11 (keystore1) synthetic-password keys.
 keystore2 only looks the key up as SELINUX/103 (lockSettings). Android 11 stored it as the
 legacy blob /data/misc/keystore/user_0/1000_USRPKEY_synthetic_password_<handle>.
 On KEY_NOT_FOUND we read that blob ourselves and hand the raw keymaster blob to
-keystore2 with Domain::BLOB (upgrading it first if the TEE asks for it).
+keystore2 with Domain::BLOB (keystore2 handles a needed key upgrade itself).
 
 Usage: python3 ks1_fallback_patch.py path/to/system/vold/Decrypt.cpp
 EXPERIMENTAL / untested on device.
@@ -66,32 +66,19 @@ HELPER = r'''	/* Android <= 11 (keystore1) kept the synthetic password key as a 
 		desc.nspace = 0;
 		desc.alias = std::nullopt;
 		desc.blob = blob;
-		for (int attempt = 0; attempt < 2; attempt++) {
-			auto rc = secLevel->createOperation(desc, params, false, opResponse);
-			if (rc.isOk()) {
-				printf("legacy keystore1 blob: operation created\n");
-				return true;
-			}
-			int err = unwrapError(rc);
-			printf("legacy keystore1 blob: createOperation error %d\n", err);
-			if (attempt == 0 && err == (int)keymint::ErrorCode::KEY_REQUIRES_UPGRADE) {
-				std::vector<uint8_t> upgraded;
-				auto urc = secLevel->upgradeKey(desc, {}, &upgraded);
-				if (!urc.isOk()) {
-					printf("legacy keystore1 blob: upgradeKey failed\n");
-					return false;
-				}
-				desc.blob = upgraded;
-				continue;
-			}
-			return false;
+		auto rc = secLevel->createOperation(desc, params, false, opResponse);
+		if (rc.isOk()) {
+			printf("legacy keystore1 blob: operation created\n");
+			return true;
 		}
+		printf("legacy keystore1 blob: createOperation error %d\n", (int)unwrapError(rc));
 		return false;
 	}
 
 '''
 
 NEW_BLOCK = r'''ks2::CreateOperationResponse encOperationResponse;
+			::ndk::ScopedAStatus begin_rc = ::ndk::ScopedAStatus::ok();
 			::ndk::SpAIBinder keystoreBinder(AServiceManager_checkService("android.system.keystore2.IKeystoreService/default"));
 			auto keystore = ks2::IKeystoreService::fromBinder(keystoreBinder);
 			ks2::KeyEntryResponse keyEntryResponse;
@@ -99,7 +86,7 @@ NEW_BLOCK = r'''ks2::CreateOperationResponse encOperationResponse;
 			if (rc.isOk()) {
 				std::variant<int, ks2::KeyEntryResponse> response = keyEntryResponse;
 				auto keyResponse = std::get<ks2::KeyEntryResponse>(response);
-				auto begin_rc = keyResponse.iSecurityLevel->createOperation(
+				begin_rc = keyResponse.iSecurityLevel->createOperation(
 					keyResponse.metadata.key, begin_params.vector_data(), true,
 					&encOperationResponse);
 				if (!begin_rc.isOk()) {
